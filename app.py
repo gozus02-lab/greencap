@@ -11,7 +11,7 @@ import streamlit as st
 
 from model import presets as P, weather as W
 from model.roof import (Design, summarize, structure, rain_storage, plant_table,
-                        roof_layers, u_value, min_depth)
+                        roof_layers, u_value, min_depth, cost)
 
 st.set_page_config(page_title="Green-Cap | 옥상녹화 폭염 대응 분석", page_icon="🌿", layout="wide")
 RED, GREEN, GRAY = "#d62728", "#2e7d32", "#7f7f7f"
@@ -30,7 +30,8 @@ def on_decade():
 
 
 def on_system():
-    _set(depth=P.SYSTEMS[st.session_state.system]["default_depth"])
+    s = P.SYSTEMS[st.session_state.system]
+    _set(depth=s["default_depth"], unit_cost=s["unit_cost"])
 
 
 def on_type():
@@ -39,7 +40,8 @@ def on_type():
 
 
 for k, v in dict(decade="1990년대 (1987년 기준 80mm)", conc=150, ins=80, system="경량 모듈형", depth=10,
-                 btype="어린이집", open_h=7, close_h=19, ran=False).items():
+                 btype="어린이집", open_h=7, close_h=19, ran=False,
+                 unit_cost=P.SYSTEMS["경량 모듈형"]["unit_cost"]).items():
     st.session_state.setdefault(k, v)
 
 # ── 사이드바 입력 ────────────────────────────────────────────────
@@ -72,16 +74,28 @@ with st.sidebar:
     st.slider("토심 (cm)", 5, 40, key="depth")
     plant = st.selectbox("식재", list(P.PLANTS), index=1)
     allow = st.slider("지붕 허용 추가 하중 (kg/㎡)", 100, 300, 150, 10,
-                      help="구조 검토값을 입력하세요. 150은 예시값입니다.")
+                      help="구조 검토값을 입력하세요. 150은 예시값입니다. "
+                           "KDS 34 70 46 2.1.4: 허용하중은 건축구조기술사 검토의견·구조검토보고서로 판단")
+    pond = st.slider("배수 불량 시 물고임 깊이 (mm)", 0, 50, 0, 5,
+                     help="노후 건물은 배수구 막힘·경사 부족으로 물이 고일 수 있습니다 (KDS 34 70 46 1.6.2: "
+                          "배수 경사 2% 이하면 정체수 유의). 1 mm = 1 kg/㎡ 하중으로 더합니다. 기본 0.")
 
     st.header("⑤ 주간 이용 시간")
     st.caption(P.BUILDING_TYPES[st.session_state.btype]["note"])
     st.slider("이용 시작 시각", 5, 12, key="open_h")
     st.slider("이용 종료 시각", 15, 22, key="close_h")
 
+    st.header("⑥ 개략 공사비")
+    st.number_input("옥상녹화 단가 (원/㎡)", 50_000, 1_000_000, step=10_000, key="unit_cost",
+                    help="녹화 시스템을 바꾸면 기본 단가로 바뀝니다.")
+    st.caption("기본값: 서울시 옥상녹화 지원 단가(2012)를 지원율 50%로 나눈 기준단가 — "
+               "경량형 18만, 혼합·중량형 21.6만 원/㎡ (물가 미반영). "
+               f"참고: 2021 대법원 서관 옥상녹화 약 {P.COST_CASE_2021 / 1e4:.1f}만 원/㎡.")
+
 d = Design(area=area, conc_mm=st.session_state.conc, ins_mm=st.session_state.ins, ins_grade=grade,
            allow_load=allow, system=st.session_state.system, depth_cm=st.session_state.depth, plant=plant,
-           ratio=ratio, open_h=st.session_state.open_h, close_h=st.session_state.close_h)
+           ratio=ratio, open_h=st.session_state.open_h, close_h=st.session_state.close_h,
+           pond_mm=pond, unit_cost=st.session_state.unit_cost)
 
 # ── 머리말 ──────────────────────────────────────────────────────
 st.title("🌿 Green-Cap | 노후 공공건축물 옥상녹화 폭염 대응 분석")
@@ -150,18 +164,20 @@ def compute(dd: dict, wx_key, _wx):
 wx_key = (str(wx.get("day")), wx["source"], city)
 res, plants = compute(asdict(d), wx_key, wx)
 b, g = res["base"], res["green"]
-stc, rain = structure(d), rain_storage(d)
+stc, rain, cst = structure(d), rain_storage(d), cost(d)
 
 st.header("분석 결과")
 st.caption(f"기존 지붕 U = {res['U_base']:.3f} → 녹화 후 평균 U = {res['U_green']:.3f} W/㎡K · "
            f"이용시간 {d.open_h:02d}~{d.close_h:02d}시 · 기상자료: {wx['source']}")
 
+pond_txt = f", 물고임 {pond} mm 포함" if pond else ""
 if stc["ok"]:
-    st.success(f"구조 하중 안전 범위 — 장마철 포화 하중 {stc['load']:.0f} kg/㎡ "
-               f"(허용 {allow} kg/㎡, 여유 {stc['margin']:.0f} kg/㎡)")
+    st.success(f"허용하중 이내 — 포화 하중 {stc['load']:.0f} kg/㎡{pond_txt} "
+               f"(허용 {allow} kg/㎡, 여유 {stc['margin']:.0f} kg/㎡). "
+               "KDS 34 70 46 기준(포화 토양 + 배수판 저장수)으로 계산한 1차 검토이며, 구조안전 판정은 아닙니다.")
 else:
-    st.error(f"⚠️ 구조 하중 초과! 경량 인공토양으로 바꾸거나 토심을 줄이세요. "
-             f"(포화 하중 {stc['load']:.0f} kg/㎡ > 허용 {allow} kg/㎡)")
+    st.error(f"⚠️ 허용하중 초과! 경량 인공토양으로 바꾸거나 토심을 줄이세요. "
+             f"(포화 하중 {stc['load']:.0f} kg/㎡{pond_txt} > 허용 {allow} kg/㎡)")
 need = min_depth(d, plant)
 if d.depth_cm < need:
     st.warning(f"조경기준 최소 토심 미달: {plant}은(는) 최소 {need} cm가 필요합니다.")
@@ -176,12 +192,14 @@ c[2].metric("최고 실내온도 차이", f"{res['Ti_max_b'] - res['Ti_max_g']:.
 c[3].metric("지붕 열유입량 차이", f"{res['q_kwh_b'] - res['q_kwh_g']:.2f} kWh",
             f"{res['q_kwh_b']:.1f} → {res['q_kwh_g']:.1f} kWh/일 "
             f"(−{(1 - res['q_kwh_g'] / max(res['q_kwh_b'], 1e-9)) * 100:.0f}%)", delta_color="off")
-c = st.columns(4)
+c = st.columns(5)
 c[0].metric("지붕 표면 최고온도", f"{res['surf_max_g']:.1f} ℃", f"기존 {res['surf_max_b']:.1f} ℃", delta_color="off")
 c[1].metric("냉방 에너지 (26℃ 유지)", f"{res['cool_kwh_g']:.0f} kWh/일", f"기존 {res['cool_kwh_b']:.0f} kWh/일",
             delta_color="off")
 c[2].metric("녹화 자리 포화 하중", f"{stc['load']:.0f} kg/㎡", f"허용 {allow} kg/㎡", delta_color="off")
 c[3].metric("1회 강우 빗물 저류", f"{rain['ton']:.1f} 톤", f"{rain['mm']:.0f} mm 강우까지 흡수", delta_color="off")
+c[4].metric("개략 공사비", f"{cst['won'] / 1e4:,.0f} 만원",
+            f"녹화 {cst['area']:.0f}㎡ × {d.unit_cost / 1e4:.1f}만원/㎡", delta_color="off")
 
 
 def day_fig(series, ytitle, title, extra=None):
@@ -250,8 +268,17 @@ with tabs[4]:
                                      "열저항 R(㎡K/W)": round(r, 3)} for n, t, l, r in rows]),
                       hide_index=True, use_container_width=True)
     st.caption("R = 두께/λ, U = 1/ΣR (정적 전도). 젖은 토양은 여름 수분 상태(포화의 50%) 기준입니다.")
+    st.markdown("**녹화 자리 1㎡ 하중 구성** (KDS 34 70 46 1.6.3: 포화 토양 + 저수형 배수판 저장수)")
+    c1, c2 = st.columns([3, 2])
+    c1.dataframe(pd.DataFrame([{"항목": k, "하중(kg/㎡)": round(v, 1)} for k, v in stc["parts"].items()]
+                              + [{"항목": "합계", "하중(kg/㎡)": round(stc["load"], 1)}]),
+                 hide_index=True, use_container_width=True)
+    c2.dataframe(pd.DataFrame([{"KDS 유형 (2.1.3)": k, "고정하중(kgf/㎡)": v} for k, v in P.KDS_TYPE_LOAD.items()]),
+                 hide_index=True, use_container_width=True)
+    c2.caption("유형별 기준값은 비교용이며, 실제 허용하중은 구조검토로 확인해야 합니다 (KDS 34 70 46 2.1.4).")
     st.markdown("**식재 3종 가능 여부** (현재 시스템·토심·허용 하중 기준)")
     st.dataframe(pd.DataFrame(plants), hide_index=True, use_container_width=True)
+    st.caption("최소 토심: 조경기준 / KDS 34 70 46 표 4.2-1 (세덤류·잔디 10cm 내외, 관목류 20cm 이상, 대관목류 30cm 이상)")
 with tabs[5]:
     df = pd.DataFrame({"시각": b["h"].round(2), "외기온도(℃)": b["To"].round(1), "수평면 일사(W/㎡)": b["I"].round(0),
                        "기존 실내(℃)": b["Ti"].round(2), "녹화 실내(℃)": g["Ti"].round(2),
@@ -269,6 +296,10 @@ with st.container(border=True):
 - 녹화층 효과는 증발산 비율(실측 표면온도로 보정)과 젖은 토양의 열저항·열용량으로 반영했습니다. 실제 효과는 식생 상태, 수분, 관수, 시공 상태에 따라 달라집니다.
 - 지붕 외 벽·창·바닥·내부발열은 모든 경우 같은 가정값이므로, 결과 차이는 지붕에서만 생깁니다.
 - 결과는 설계안 간 **상대 비교용**이며, 이용자의 건강 위험이나 구조 안전을 판정하는 진단값이 아닙니다.
+- 하중은 계획 단계의 1차 검토입니다. 허용하중은 건축구조기술사 검토의견 또는 구조검토보고서로 확인하고,
+  기존 방수층 상태·배수 경사도 함께 점검해야 합니다 (KDS 34 70 46 1.6.2, 1.6.4, 2.1.4).
+- 개략 공사비는 녹화면적 × 단가이며 방수층 보수, 구조보강, 양중, 설계·감리, 부가세는 포함하지 않습니다.
+  기본 단가는 2012년 서울시 지원 기준이라 현재 공사비보다 낮을 수 있습니다.
 """)
 
 with st.expander("계산식 및 수업자료 연계"):
@@ -285,7 +316,20 @@ with st.expander("계산식 및 수업자료 연계"):
 
 **검증**: 합성 폭염일(34.6℃) 15시 표면온도 모델 58.0 / 39.7 / 38.0℃ ↔ 실측 콘크리트 57.5 / 돌나물 40.1 / 잔디 38.3℃ (김세창·박봉주, 2013)
 
+**하중 근거 — KDS 34 70 46 옥상녹화 설계기준 (국가건설기준센터)**
+- 1.6.3(2) 토양층은 포화상태 중량을 적용하고, 저수용 배수판은 저장된 물의 하중을 추가
+  → 포화 하중 = (건조밀도 + 포화함수율×1000)×토심 + 식생 + 배수판 저장수 + 트레이 (+ 물고임)
+- 1.6.2 배수 경사 2% 이상 (이하면 정체수 유의) → 노후 건물 배수 불량 대비 물고임 깊이 선택 입력 (1 mm = 1 kg/㎡)
+- 2.1.3 유형별 고정하중: 경량형 120 내외 · 혼합형 200 내외 · 중량형 300 이상 kgf/㎡
+- 2.1.4 허용하중은 건축구조기술사 검토의견 또는 구조검토보고서로 판단
+
+**공사비 근거**
+- 서울시 옥상녹화 지원사업(2012): 설계·공사비 50% 지원, 경량형 9만·혼합·중량형 10.8만 원/㎡
+  → 기준단가 경량형 18만, 혼합·중량형 21.6만 원/㎡ (물가 미반영)
+- 참고 사례: 대법원 서관 옥상녹화(2021) 2,200㎡, 총 7.35억 원 → 약 33.4만 원/㎡ (수목 포함 이용형)
+
 **한계**: 하루(폭염일) 해석이며 연간 에너지가 아님 · 토양 수분은 고정값(관수·건조 변화 미반영) ·
 관목 증발산 계수는 실측 없는 추정값 · 구조안전진단을 대체하지 않음
 """)
-st.caption("기상자료 자동조회: Open-Meteo Historical Weather API (ERA5) · 단열 기준: 건축법시행규칙·건축물의 에너지절약설계기준 연혁")
+st.caption("기상자료 자동조회: Open-Meteo Historical Weather API (ERA5) · 단열 기준: 건축법시행규칙·건축물의 에너지절약설계기준 연혁 · "
+           "하중: KDS 34 70 46 옥상녹화 설계기준 · 공사비: 서울시 옥상녹화 지원사업 안내(2012), 대법원 옥상녹화 보도(2021)")
