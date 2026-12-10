@@ -30,6 +30,8 @@ class Design:
     ratio: float = 0.8                          # 녹화 비율 [-]
     open_h: int = 7                             # 이용 시작 [시]
     close_h: int = 19                           # 이용 종료 [시]
+    pond_mm: float = 0.0                        # 배수 불량 시 물고임 깊이 [mm] (1 mm = 1 kg/㎡)
+    unit_cost: float = 180_000                  # 개략 공사비 단가 [원/㎡]
 
 
 # ── 1. 정적 전도: 층별 열저항과 열관류율 ───────────────────────────
@@ -152,11 +154,25 @@ def summarize(d: Design, wx: dict):
 # ── 5. 하중·빗물 ───────────────────────────────────────────────
 def structure(d: Design):
     """녹화된 자리 1 m² 위의 최대 포화 하중 (장마철 흙과 배수판이 물로 꽉 찬 상태).
-    구조 검토는 면적 평균이 아니라 '녹화가 올라간 자리'의 하중으로 판단."""
+    구조 검토는 면적 평균이 아니라 '녹화가 올라간 자리'의 하중으로 판단.
+    KDS 34 70 46 1.6.3(2): 토양층은 포화상태 중량 + 저수용 배수판의 저장수 하중을 더함.
+    여기에 노후 건물 배수 불량 시나리오로 물고임 하중(1 mm = 1 kg/㎡)을 선택적으로 더함."""
     soil = P.SOILS[P.SYSTEMS[d.system]["soil"]]
-    w = ((soil["rho_dry"] + soil["theta_sat"] * RHO_W) * d.depth_cm / 100
-         + P.PLANTS[d.plant]["load"] + P.BOARD_WATER + P.SYSTEMS[d.system]["tray_kg"])
-    return dict(load=w, ok=w <= d.allow_load, margin=d.allow_load - w)
+    parts = {
+        "포화 토양": (soil["rho_dry"] + soil["theta_sat"] * RHO_W) * d.depth_cm / 100,
+        "식생": P.PLANTS[d.plant]["load"],
+        "저수형 배수판 저장수": P.BOARD_WATER,
+        "모듈 트레이": P.SYSTEMS[d.system]["tray_kg"],
+        "배수 불량 물고임": d.pond_mm,
+    }
+    w = sum(parts.values())
+    return dict(load=w, ok=w <= d.allow_load, margin=d.allow_load - w, parts=parts)
+
+
+def cost(d: Design):
+    """개략 공사비 = 녹화면적 × 단가. 방수층 보수·구조보강·양중·설계감리비는 제외."""
+    area_g = d.area * d.ratio
+    return dict(area=area_g, won=area_g * d.unit_cost)
 
 
 def rain_storage(d: Design):
