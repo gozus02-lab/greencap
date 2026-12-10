@@ -2,7 +2,7 @@
 app.py — Green-Cap | 노후 공공건축물 옥상녹화 폭염 대응 분석 (Streamlit)
 실행: streamlit run app.py
 """
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from datetime import date
 
 import pandas as pd
@@ -11,7 +11,7 @@ import streamlit as st
 
 from model import presets as P, weather as W
 from model.roof import (Design, summarize, structure, rain_storage, plant_table,
-                        roof_layers, u_value, min_depth, cost)
+                        roof_layers, u_value, min_depth)
 
 st.set_page_config(page_title="Green-Cap | 옥상녹화 폭염 대응 분석", page_icon="🌿", layout="wide")
 RED, GREEN, GRAY = "#d62728", "#2e7d32", "#7f7f7f"
@@ -31,7 +31,7 @@ def on_decade():
 
 def on_system():
     s = P.SYSTEMS[st.session_state.system]
-    _set(depth=s["default_depth"], unit_cost=s["unit_cost"])
+    _set(depth=s["default_depth"])
 
 
 def on_type():
@@ -40,8 +40,7 @@ def on_type():
 
 
 for k, v in dict(decade="1990년대 (1987년 기준 80mm)", conc=150, ins=80, system="경량 모듈형", depth=10,
-                 btype="어린이집", open_h=7, close_h=19, ran=False,
-                 unit_cost=P.SYSTEMS["경량 모듈형"]["unit_cost"]).items():
+                 btype="어린이집", open_h=7, close_h=19, ran=False).items():
     st.session_state.setdefault(k, v)
 
 # ── 사이드바 입력 ────────────────────────────────────────────────
@@ -85,17 +84,10 @@ with st.sidebar:
     st.slider("이용 시작 시각", 5, 12, key="open_h")
     st.slider("이용 종료 시각", 15, 22, key="close_h")
 
-    st.header("⑥ 개략 공사비")
-    st.number_input("옥상녹화 단가 (원/㎡)", 50_000, 1_000_000, step=10_000, key="unit_cost",
-                    help="녹화 시스템을 바꾸면 기본 단가로 바뀝니다.")
-    st.caption("기본값: 서울시 옥상녹화 지원 단가(2012)를 지원율 50%로 나눈 기준단가 — "
-               "경량형 18만, 혼합·중량형 21.6만 원/㎡ (물가 미반영). "
-               f"참고: 2021 대법원 서관 옥상녹화 약 {P.COST_CASE_2021 / 1e4:.1f}만 원/㎡.")
-
 d = Design(area=area, conc_mm=st.session_state.conc, ins_mm=st.session_state.ins, ins_grade=grade,
            allow_load=allow, system=st.session_state.system, depth_cm=st.session_state.depth, plant=plant,
            ratio=ratio, open_h=st.session_state.open_h, close_h=st.session_state.close_h,
-           pond_mm=pond, unit_cost=st.session_state.unit_cost)
+           pond_mm=pond)
 
 # ── 머리말 ──────────────────────────────────────────────────────
 st.title("🌿 Green-Cap | 노후 공공건축물 옥상녹화 폭염 대응 분석")
@@ -164,7 +156,7 @@ def compute(dd: dict, wx_key, _wx):
 wx_key = (str(wx.get("day")), wx["source"], city)
 res, plants = compute(asdict(d), wx_key, wx)
 b, g = res["base"], res["green"]
-stc, rain, cst = structure(d), rain_storage(d), cost(d)
+stc, rain = structure(d), rain_storage(d)
 
 st.header("분석 결과")
 st.caption(f"기존 지붕 U = {res['U_base']:.3f} → 녹화 후 평균 U = {res['U_green']:.3f} W/㎡K · "
@@ -192,14 +184,12 @@ c[2].metric("최고 실내온도 차이", f"{res['Ti_max_b'] - res['Ti_max_g']:.
 c[3].metric("지붕 열유입량 차이", f"{res['q_kwh_b'] - res['q_kwh_g']:.2f} kWh",
             f"{res['q_kwh_b']:.1f} → {res['q_kwh_g']:.1f} kWh/일 "
             f"(−{(1 - res['q_kwh_g'] / max(res['q_kwh_b'], 1e-9)) * 100:.0f}%)", delta_color="off")
-c = st.columns(5)
+c = st.columns(4)
 c[0].metric("지붕 표면 최고온도", f"{res['surf_max_g']:.1f} ℃", f"기존 {res['surf_max_b']:.1f} ℃", delta_color="off")
 c[1].metric("냉방 에너지 (26℃ 유지)", f"{res['cool_kwh_g']:.0f} kWh/일", f"기존 {res['cool_kwh_b']:.0f} kWh/일",
             delta_color="off")
 c[2].metric("녹화 자리 포화 하중", f"{stc['load']:.0f} kg/㎡", f"허용 {allow} kg/㎡", delta_color="off")
 c[3].metric("1회 강우 빗물 저류", f"{rain['ton']:.1f} 톤", f"{rain['mm']:.0f} mm 강우까지 흡수", delta_color="off")
-c[4].metric("개략 공사비", f"{cst['won'] / 1e4:,.0f} 만원",
-            f"녹화 {cst['area']:.0f}㎡ × {d.unit_cost / 1e4:.1f}만원/㎡", delta_color="off")
 
 
 def day_fig(series, ytitle, title, extra=None):
@@ -216,7 +206,7 @@ def day_fig(series, ytitle, title, extra=None):
     return fig
 
 
-tabs = st.tabs(["실내온도", "지붕 표면온도", "지붕 열유입량", "준공 연대별 비교", "지붕 단면·식재 판정", "시간별 데이터"])
+tabs = st.tabs(["실내온도", "지붕 표면온도", "지붕 열유입량", "지붕 단면·식재 판정"])
 with tabs[0]:
     st.plotly_chart(day_fig([("기존 지붕 실내온도", b["Ti"], RED, "solid"),
                              ("옥상녹화 실내온도", g["Ti"], GREEN, "solid"),
@@ -235,30 +225,6 @@ with tabs[2]:
                     use_container_width=True)
     st.caption("양수(+)는 지붕에서 실내로 열이 들어오는 것, 음수(−)는 실내에서 지붕으로 열이 빠져나가는 것입니다.")
 with tabs[3]:
-    st.markdown("같은 옥상녹화 설계를 **준공 연대별 기존 지붕**에 적용했을 때 이용시간 지붕 열유입량 비교")
-
-    @st.cache_data(show_spinner="연대별 계산 중…")
-    def by_decade(dd: dict, wx_key, _wx):
-        rows = []
-        for name, p in P.DECADES.items():
-            r = summarize(replace(Design(**dd), conc_mm=p["conc_mm"], ins_mm=p["ins_mm"]), _wx)
-            rows.append(dict(연대=name.split(" (")[0], 기존=r["q_kwh_b"], 녹화=r["q_kwh_g"],
-                             실내최고저감=r["Ti_max_b"] - r["Ti_max_g"]))
-        return rows
-
-    rows = by_decade(asdict(d), wx_key, wx)
-    fig = go.Figure([go.Bar(name="기존 지붕", x=[r["연대"] for r in rows], y=[r["기존"] for r in rows], marker_color=RED),
-                     go.Bar(name="옥상녹화", x=[r["연대"] for r in rows], y=[r["녹화"] for r in rows], marker_color=GREEN)])
-    fig.update_layout(barmode="group", yaxis_title="이용시간 지붕 열유입량 (kWh/일)", height=400,
-                      legend=dict(orientation="h", y=-0.15))
-    st.plotly_chart(fig, use_container_width=True)
-    st.dataframe(pd.DataFrame([{"준공 연대": r["연대"], "기존(kWh/일)": round(r["기존"], 1),
-                                "녹화(kWh/일)": round(r["녹화"], 1),
-                                "열유입 감소율(%)": round((1 - r["녹화"] / max(r["기존"], 1e-9)) * 100),
-                                "실내 최고온도 저감(℃)": round(r["실내최고저감"], 1)} for r in rows]),
-                 hide_index=True, use_container_width=True)
-    st.caption("단열이 약한 오래된 건물일수록 옥상녹화의 효과가 커집니다 → 1980~90년대 노후 공공건축물이 우선 대상.")
-with tabs[4]:
     c1, c2 = st.columns(2)
     for col, green, label in ((c1, False, "기존 지붕"), (c2, True, "녹화 지붕 (녹화된 부분)")):
         rows = roof_layers(d, green)
@@ -279,14 +245,6 @@ with tabs[4]:
     st.markdown("**식재 3종 가능 여부** (현재 시스템·토심·허용 하중 기준)")
     st.dataframe(pd.DataFrame(plants), hide_index=True, use_container_width=True)
     st.caption("최소 토심: 조경기준 / KDS 34 70 46 표 4.2-1 (세덤류·잔디 10cm 내외, 관목류 20cm 이상, 대관목류 30cm 이상)")
-with tabs[5]:
-    df = pd.DataFrame({"시각": b["h"].round(2), "외기온도(℃)": b["To"].round(1), "수평면 일사(W/㎡)": b["I"].round(0),
-                       "기존 실내(℃)": b["Ti"].round(2), "녹화 실내(℃)": g["Ti"].round(2),
-                       "기존 지붕표면(℃)": b["surface"].round(1), "녹화 지붕표면(℃)": g["surface"].round(1),
-                       "기존 열유입(W/㎡)": b["q_roof"].round(2), "녹화 열유입(W/㎡)": g["q_roof"].round(2)})
-    st.dataframe(df, hide_index=True, use_container_width=True, height=360)
-    st.download_button("전체 시간별 분석자료 CSV 다운로드", df.to_csv(index=False).encode("utf-8-sig"),
-                       "greencap_result.csv", "text/csv")
 
 with st.container(border=True):
     st.markdown("**결과 해석 시 유의사항**")
@@ -295,11 +253,12 @@ with st.container(border=True):
   **{res['surf_avg_b'] - res['surf_avg_g']:.1f}℃**, 지붕 열유입량은 **{(1 - res['q_kwh_g'] / max(res['q_kwh_b'], 1e-9)) * 100:.0f}%** 줄었습니다.
 - 녹화층 효과는 증발산 비율(실측 표면온도로 보정)과 젖은 토양의 열저항·열용량으로 반영했습니다. 실제 효과는 식생 상태, 수분, 관수, 시공 상태에 따라 달라집니다.
 - 지붕 외 벽·창·바닥·내부발열은 모든 경우 같은 가정값이므로, 결과 차이는 지붕에서만 생깁니다.
+  벽·창으로 들어오는 열은 녹화 전후에 똑같아서 비교하면 대부분 상쇄됩니다. 실제로 1990년대 지붕(단열 80mm)에서
+  외벽 U값을 0.3–1.5 W/㎡K, 층고를 2.7–3.6m, 창면적비를 0.25→0.4로 바꿔 봐도 실내 최고온도 저감은 1.0–1.3℃,
+  지붕 열유입 감소율은 41–46%로 기본값(1.2℃, 45%)과 큰 차이가 없었습니다 (민감도 검토).
 - 결과는 설계안 간 **상대 비교용**이며, 이용자의 건강 위험이나 구조 안전을 판정하는 진단값이 아닙니다.
 - 하중은 계획 단계의 1차 검토입니다. 허용하중은 건축구조기술사 검토의견 또는 구조검토보고서로 확인하고,
   기존 방수층 상태·배수 경사도 함께 점검해야 합니다 (KDS 34 70 46 1.6.2, 1.6.4, 2.1.4).
-- 개략 공사비는 녹화면적 × 단가이며 방수층 보수, 구조보강, 양중, 설계·감리, 부가세는 포함하지 않습니다.
-  기본 단가는 2012년 서울시 지원 기준이라 현재 공사비보다 낮을 수 있습니다.
 """)
 
 with st.expander("계산식 및 수업자료 연계"):
@@ -323,13 +282,8 @@ with st.expander("계산식 및 수업자료 연계"):
 - 2.1.3 유형별 고정하중: 경량형 120 내외 · 혼합형 200 내외 · 중량형 300 이상 kgf/㎡
 - 2.1.4 허용하중은 건축구조기술사 검토의견 또는 구조검토보고서로 판단
 
-**공사비 근거**
-- 서울시 옥상녹화 지원사업(2012): 설계·공사비 50% 지원, 경량형 9만·혼합·중량형 10.8만 원/㎡
-  → 기준단가 경량형 18만, 혼합·중량형 21.6만 원/㎡ (물가 미반영)
-- 참고 사례: 대법원 서관 옥상녹화(2021) 2,200㎡, 총 7.35억 원 → 약 33.4만 원/㎡ (수목 포함 이용형)
-
 **한계**: 하루(폭염일) 해석이며 연간 에너지가 아님 · 토양 수분은 고정값(관수·건조 변화 미반영) ·
 관목 증발산 계수는 실측 없는 추정값 · 구조안전진단을 대체하지 않음
 """)
 st.caption("기상자료 자동조회: Open-Meteo Historical Weather API (ERA5) · 단열 기준: 건축법시행규칙·건축물의 에너지절약설계기준 연혁 · "
-           "하중: KDS 34 70 46 옥상녹화 설계기준 · 공사비: 서울시 옥상녹화 지원사업 안내(2012), 대법원 옥상녹화 보도(2021)")
+           "하중: KDS 34 70 46 옥상녹화 설계기준")
